@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Hardening after a second review (`book-graph__harden-after-review`): `bgr catalog` rebuilds a damaged `catalog.json` (it used to fail on the same file); `serve` answers HEAD under `/api/` with 405 instead of generating, and runs node/npm/ollama without the Settings API keys; `pipeline.spawn` writes its placeholder before starting the child, and status queries no longer write manifests (`dispatch` reaps dead RUNNING steps).
 - `bookgraph ingest` reads the PDF through dd-extract (`dd_extract.chapters`, 0.2.0); the `ingest` extra is `dd-extract[chapters]` instead of PyMuPDF. The OpenStax default attribution stays here.
 
 ## 0.1.0 (unreleased)

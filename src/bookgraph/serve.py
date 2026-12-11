@@ -43,6 +43,12 @@ KEY_ENV = {"anthropic_api_key": "ANTHROPIC_API_KEY", "openai_api_key": "OPENAI_A
 ADAPTERS = ("claude_cli", "ollama", "anthropic", "openai", "google", "gemini", "openrouter")
 
 
+def child_env() -> dict[str, str]:
+    """The environment for a child process that has no use for the provider keys (node, npm, ollama): the keys, whether
+    typed on the Settings page or inherited, are removed."""
+    return {k: v for k, v in os.environ.items() if k not in KEY_ENV.values()}
+
+
 def _dd_llm(llm: str) -> str:
     """The Settings page's adapter names -> dd-llm's (`google:x` -> `gemini:x`)."""
     return "gemini:" + llm.split(":", 1)[1] if llm.startswith("google:") else llm
@@ -183,11 +189,11 @@ class BookAPI:
         else:
             raise FileNotFoundError(f"Not generated yet: concept_{target}{suffix}.html (or book_{target}{suffix}.html). Generate it first.")
         pdf = html_dir.parent / "pdf" / f"{kind}_{target}{suffix}.pdf"
-        modules = node_modules(_npm(), log=lambda m: None)
+        modules = node_modules(_npm(), log=lambda m: None, env=child_env())
         script = modules.parent / "html2pdf.mjs"                              # beside node_modules, so `playwright` resolves
         shutil.copyfile(Path(__file__).with_name("html2pdf.mjs"), script)
         done = subprocess.run(["node", str(script), "--input", str(page), "--output", str(pdf)], capture_output=True, text=True,
-                              timeout=180)
+                              timeout=180, env=child_env())
         if done.returncode != 0:
             raise RuntimeError((done.stderr or done.stdout).strip()[-500:] or "html2pdf failed")
         return {"file": "/".join(pdf.relative_to(root).parts)}
@@ -218,7 +224,7 @@ def _log_node(ev: dict[str, Any], emit) -> None:
 
 def ollama_models() -> list[dict[str, str]]:
     try:
-        done = subprocess.run(["ollama", "list"], capture_output=True, text=True, timeout=5)
+        done = subprocess.run(["ollama", "list"], capture_output=True, text=True, timeout=5, env=child_env())
     except (OSError, subprocess.TimeoutExpired):
         return []
     names = [line.split()[0] for line in done.stdout.strip().splitlines()[1:] if line.split()]
@@ -269,7 +275,14 @@ def make_handler(api: BookAPI, base: str, port_ref: list[int]):
 
         # ── routes ──────────────────────────────────────────────────────────────────────────────────────────────────
         def do_HEAD(self) -> None:
-            self.do_GET()
+            """Headers of the GET for a static file; never a generation or a PDF export under /api/ (405, no work)."""
+            if self._host_ok() and urlsplit(self.path).path.startswith("/api/"):
+                self.send_response(405)
+                self.send_header("Allow", "GET, PUT")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return None
+            return self.do_GET()
 
         def do_GET(self) -> None:
             if not self._host_ok():

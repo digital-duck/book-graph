@@ -195,12 +195,8 @@ def readiness(book: Book, step: str, chapter: Optional[Chapter] = None) -> tuple
     m = read_manifest(book, step, chapter)
     if m is None:
         return True, "not run yet"
-    if m.get("status") == RUNNING:
-        if _alive(m.get("pid")):
-            return False, "running"
-        m.update(status=NOT_OK, error="the process ended without finishing its manifest", finished=_now())
-        write_manifest(book, m, chapter)
-        return False, "NOT_OK (process gone)"
+    if m.get("status") == RUNNING:                  # a query only reports; `reap_dead` (dispatch) converts a dead one on disk
+        return (False, "running") if _alive(m.get("pid")) else (False, "NOT_OK (process gone)")
     review = (m.get("review") or {}).get("status")
     if review == "rejected":
         return True, "rejected: run again"
@@ -211,6 +207,19 @@ def readiness(book: Book, step: str, chapter: Optional[Chapter] = None) -> tuple
     if m.get("status") == NOT_OK:
         return False, "NOT_OK: fix its input, or bookgraph retry"
     return False, "awaiting review" if review == "pending" else "done"
+
+
+def reap_dead(book: Book) -> list[Task]:
+    """Turn every RUNNING manifest whose process is gone into NOT_OK (a step that was killed or crashed before it wrote its end).
+    Called by dispatch and run_pipeline; the read-only queries (readiness, status) never write."""
+    reaped = []
+    for t in tasks(book):
+        m = read_manifest(book, t.step, t.chapter)
+        if m and m.get("status") == RUNNING and not _alive(m.get("pid")):
+            m.update(status=NOT_OK, error="the process ended without finishing its manifest", finished=_now())
+            write_manifest(book, m, t.chapter)
+            reaped.append(t)
+    return reaped
 
 
 def tasks(book: Book) -> list[Task]:
@@ -362,14 +371,24 @@ def spawn(book: Book, library: Path, t: Task) -> int:
     cmd = [sys.executable, "-m", "bookgraph.cli", "-L", str(library), "pipeline-step", str(book.root), t.step]
     if t.chapter:
         cmd += ["-c", t.chapter.id]
+    prev = read_manifest(book, t.step, t.chapter)
+    if prev and prev.get("status") == RUNNING:                    # a placeholder of an earlier spawn: keep the run before it
+        prev = prev.get("previous")
+    placeholder = {"step": t.step, "book": f"{book.press}/{book.book}", "chapter": t.chapter.id if t.chapter else None,
+                   "run": "starting", "status": RUNNING, "pid": os.getpid(), "started": _now(),    # ours (alive) until the child's is known
+                   "inputs": inputs_of(book, t.step, t.chapter), "previous": prev}
+    write_manifest(book, placeholder, t.chapter)                  # before Popen: the child's own writes can never be overwritten by it
     with open(log, "a", encoding="utf-8") as fh:
         fh.write(f"\n== {_now()} {t.name}\n")
         fh.flush()
-        proc = subprocess.Popen(cmd, stdout=fh, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
-    prev = read_manifest(book, t.step, t.chapter)
-    write_manifest(book, {"step": t.step, "book": f"{book.press}/{book.book}", "chapter": t.chapter.id if t.chapter else None,
-                          "run": "starting", "status": RUNNING, "pid": proc.pid, "started": _now(),
-                          "inputs": inputs_of(book, t.step, t.chapter), "previous": prev}, t.chapter)
+        try:
+            proc = subprocess.Popen(cmd, stdout=fh, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
+        except OSError:
+            write_manifest(book, {**placeholder, "status": NOT_OK, "error": "the step could not be started", "finished": _now()}, t.chapter)
+            raise
+    now = read_manifest(book, t.step, t.chapter)
+    if now and now.get("run") == "starting":                      # the child has not written yet: record its pid
+        write_manifest(book, {**now, "pid": proc.pid}, t.chapter)
     return proc.pid
 
 
@@ -379,6 +398,8 @@ def dispatch(book: Book, library: Path, *, parallel: int = 2, foreground: bool =
 
     One pass: what a started step makes ready is started by the next `dispatch` (bookgraph next, or next --watch)."""
     started: list[Task] = []
+    if not dry_run:
+        reap_dead(book)
     slots = max(0, parallel - _running(book))
     for t in ready_tasks(book):
         if not foreground and len(started) >= slots:
@@ -410,6 +431,7 @@ def run_pipeline(root: Path, *, auto_approve: bool = True, until: Optional[str] 
     failed = False
     while True:
         book = load_book(root)
+        reap_dead(book)
         unknown = [c for c in (chapters or []) if c not in {ch.id for ch in book.chapters}]
         if unknown:
             raise BookError(f"no chapter {', '.join(unknown)} in {book.press}/{book.book}")

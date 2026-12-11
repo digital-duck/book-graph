@@ -43,11 +43,12 @@ def read_catalog(library: Path) -> dict[str, Any]:
         raise BookError(f"{f} is not valid JSON ({e}); fix or delete it, then run `bookgraph catalog` to rebuild it") from e
 
 
-def update_catalog(library: Path, fn: Callable[[dict[str, Any]], dict[str, Any] | None]) -> dict[str, Any]:
-    """Read-modify-write under the lock; `fn` edits the catalog in place (or returns a new one)."""
+def update_catalog(library: Path, fn: Callable[[dict[str, Any]], dict[str, Any] | None], *, fresh: bool = False) -> dict[str, Any]:
+    """Read-modify-write under the lock; `fn` edits the catalog in place (or returns a new one). `fresh` starts from an empty
+    catalog without reading the file, so a rebuild (`scan_library`) can replace a damaged one; every other writer keeps the strict read."""
     library = Path(library)
     with _locked(library / "catalog.json.lock"):
-        cat = read_catalog(library)
+        cat = {"presses": []} if fresh else read_catalog(library)
         cat = fn(cat) or cat
         tmp = library / "catalog.json.tmp"
         tmp.write_text(json.dumps(cat, indent=1, ensure_ascii=False), encoding="utf-8")
@@ -125,5 +126,5 @@ def scan_library(library: Path) -> dict[str, Any]:
             press = {"press": book.press, "books": []}
             cat["presses"].append(press)
         press["books"].append(describe_book(library, book))
-    update_catalog(library, lambda _old: cat)
+    update_catalog(library, lambda _old: cat, fresh=True)
     return cat

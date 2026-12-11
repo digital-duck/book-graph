@@ -105,6 +105,25 @@ def test_cross_origin_and_wrong_host_are_refused(server):
     assert not json.loads(req(server, "GET", "/demo/domains/catalog.json")[2])[0]["has_book"]  # nothing ran
 
 
+def test_head_never_generates_and_static_head_has_no_body(server):
+    q = "/api/generate?domain=demo_ch01&target=budget&level=core&language=en&model=sonnet"
+    status, headers, body = req(server, "HEAD", q)
+    assert status == 405 and "GET" in headers["Allow"] and body == b""
+    assert req(server, "HEAD", "/api/pdf?domain=demo_ch01&target=budget")[0] == 405
+    assert not json.loads(req(server, "GET", "/demo/domains/catalog.json")[2])[0]["has_book"]     # nothing ran
+    status, headers, body = req(server, "HEAD", "/demo/")
+    assert status in (200, 302) and body == b""
+
+
+def test_child_processes_do_not_inherit_provider_keys(server):
+    from bookgraph.serve import KEY_ENV, child_env
+    put = lambda body: req(server, "PUT", "/api/settings", body=json.dumps(body), headers={"Content-Type": "application/json"})
+    assert put({"anthropic_api_key": "sk-secret"})[0] == 200
+    assert os.environ["ANTHROPIC_API_KEY"] == "sk-secret"                      # the in-process adapters still read it
+    env = child_env()
+    assert not set(KEY_ENV.values()) & set(env) and "PATH" in env
+
+
 def test_settings_keep_keys_in_memory_and_never_echo_them(server):
     s = json.loads(req(server, "GET", "/api/settings")[2])
     assert s["llm"] == "claude_cli:sonnet" and s["anthropic_api_key_set"] is False

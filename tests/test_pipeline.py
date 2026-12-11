@@ -203,3 +203,43 @@ def test_cli_pipeline(book, library):
     r = CliRunner().invoke(main, ["-L", str(library), "approve", "acme/demo", "3-validate", "-c", "ch01"])
     r = CliRunner().invoke(main, ["-L", str(library), "pipeline", "acme/demo", "--until", "3-validate"])
     assert r.exit_code == 0 and "0 step(s) run" in r.output
+
+
+def _dead_running(book):
+    ch = book.chapters[0]
+    pl.write_manifest(book, {"step": "3-validate", "book": "acme/demo", "chapter": ch.id, "run": "r1", "status": "RUNNING",
+                             "pid": 2 ** 22 + 12345, "started": "t", "inputs": pl.inputs_of(book, "3-validate", ch)}, ch)             # no such process
+    return ch, pl.manifest_path(book, "3-validate", ch)
+
+
+def test_status_queries_leave_a_dead_running_manifest_alone_and_next_reaps_it(book, library):
+    ch, path = _dead_running(book)
+    before = path.read_bytes()
+    assert pl.readiness(book, "3-validate", ch) == (False, "NOT_OK (process gone)")
+    assert pl.ready_tasks(book) == [] or all(t.name != "3-validate ch01" for t in pl.ready_tasks(book))
+    assert [r["why"] for r in pl.status_rows(book) if r["task"].step == "3-validate"] == ["NOT_OK (process gone)"]
+    assert CliRunner().invoke(main, ["-L", str(library), "status", "acme/demo"]).exit_code == 0
+    assert path.read_bytes() == before                                          # reading never writes
+    pl.dispatch(book, library, dry_run=True)
+    assert path.read_bytes() == before
+    pl.dispatch(book, library, foreground=True)                                 # a real pass reaps first
+    m = pl.read_manifest(book, "3-validate", ch)
+    assert m["status"] == "NOT_OK" and "without finishing" in m["error"]
+
+
+def test_spawn_writes_its_placeholder_before_the_child_starts(book, library, monkeypatch):
+    ch = book.chapters[0]
+    seen = {}
+
+    class Proc:
+        pid = 4242
+
+    def popen(cmd, **kw):
+        seen["before"] = pl.read_manifest(book, "3-validate", ch)              # the placeholder is already there, with a live pid
+        pl.write_manifest(book, {**seen["before"], "run": "child-run", "pid": Proc.pid, "previous": None}, ch)   # a fast child
+        return Proc()
+
+    monkeypatch.setattr(pl.subprocess, "Popen", popen)
+    assert pl.spawn(book, library, pl.Task("3-validate", ch)) == 4242
+    assert seen["before"]["run"] == "starting" and pl._alive(seen["before"]["pid"])
+    assert pl.read_manifest(book, "3-validate", ch)["run"] == "child-run"       # not overwritten by the placeholder

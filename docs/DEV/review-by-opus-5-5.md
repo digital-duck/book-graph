@@ -1,5 +1,7 @@
 # book-graph code review (Opus 5.5)
 
+> **Status (2026-12-10):** the bugs below (B1-B12) were fixed after this review; see `CHANGELOG.md` ("Fixes after the Opus 5.5 review"). Kept as a record of what was found and why.
+
 Date: 2026-11-25 · Commit reviewed: `30807a4` (main) · Scope: all of `src/bookgraph/`, the `generate_chapter` recipe, prompts,
 policy and tests. I compared it with the sibling graf apps (app-graph, work-graph, data-graph) and checked it against the
 GraphLang runtime (`graflang/graphlang/grafr/solver.py`) and zinet (`zinet/algorithms.py`).

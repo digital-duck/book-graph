@@ -105,7 +105,7 @@ def _npm() -> str:
     return npm
 
 
-def node_modules(npm: str, *, log=print) -> Path:
+def node_modules(npm: str, *, log=print, env: dict[str, str] | None = None) -> Path:
     """The web app's node_modules, installed with `npm ci` once per package-lock.json (shared by every book)."""
     lock = (WEB / "package-lock.json").read_bytes()
     home = CACHE / hashlib.sha256(lock).hexdigest()[:16]
@@ -114,7 +114,7 @@ def node_modules(npm: str, *, log=print) -> Path:
         for f in ("package.json", "package-lock.json"):
             shutil.copyfile(WEB / f, home / f)
         log(f"installing the web app's dependencies into {home} (npm ci, once per package-lock.json)")
-        done = subprocess.run([npm, "ci", "--no-audit", "--no-fund"], cwd=home, capture_output=True, text=True)
+        done = subprocess.run([npm, "ci", "--no-audit", "--no-fund"], cwd=home, env=env, capture_output=True, text=True)
         if done.returncode != 0:
             raise BookError(f"npm ci failed in {home}:\n{(done.stderr or done.stdout)[-2000:]}")
     return home / "node_modules"

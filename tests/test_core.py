@@ -92,6 +92,18 @@ def test_catalog(library):
     assert scan_library(library)["presses"][0]["press"] == "acme"
 
 
+def test_scan_library_rebuilds_a_damaged_catalog_but_updates_refuse_it(library):
+    catalog = library / "catalog.json"
+    catalog.write_text("{bad", encoding="utf-8")
+    book = load_book(library / "acme" / "demo")
+    with pytest.raises(BookError, match="bookgraph catalog"):         # an incremental update never treats it as empty
+        register_book(library, book)
+    assert catalog.read_text(encoding="utf-8") == "{bad"
+    assert scan_library(library)["presses"][0]["books"][0]["book"] == "demo"
+    import json
+    assert json.loads(catalog.read_text(encoding="utf-8"))["presses"][0]["press"] == "acme"
+
+
 def test_md_table_becomes_a_table():
     """A model's Markdown pipe table (any width) renders as a <table>, not one flattened paragraph."""
     for ncols in (2, 3, 5):
