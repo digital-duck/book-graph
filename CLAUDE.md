@@ -42,8 +42,8 @@ a `risky: true` step is reachable only through a GUARD's `allow`; a step cannot 
 
 ## OpenSpec
 
-OpenSpec specs and changes for this repo live in the shared `graph-store` store (`~/openspec/graph-store`), not in this repo; `openspec/config.yaml` holds only the pointer. Use the `graph-store` skill (or the store README) for the rules. The ones that matter most:
+OpenSpec specs and changes for this repo live in this repo's own store (`~/openspec/graph-store/book-graph`, id `book-graph`), not in this repo; `openspec/config.yaml` holds only the pointer. Use the `graph-store` skill (or the store README) for the rules. The ones that matter most:
 
-- Changes are named `book-graph__<kebab-change>` (two underscores), and capabilities `book-graph/<capability>`. `openspec list` shows every repo's changes, so ignore the ones with another prefix.
-- Do not edit the store's `config.yaml` for book-graph alone; it applies to every repo. Put book-graph-specific constraints in this file.
+- Changes are named `<kebab-change>` with no repo prefix (the store is the namespace; older `book-graph__...` names stay as they are), and capabilities are flat names (`<capability>`, no `book-graph/` level). `openspec list` shows only this repo's changes.
+- book-graph-specific context and rules may go in the store's own `openspec/config.yaml` (`~/openspec/graph-store/book-graph/openspec/config.yaml`) or in this file.
 - Commit and push the store first, then this repo; OpenSpec never pulls or pushes. Name the change in code commits and docs, never a local path.
